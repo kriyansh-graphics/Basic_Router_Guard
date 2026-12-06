@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Router Guard - Dashboard</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="style.css" rel="stylesheet" />
+  <script src="config.js" onerror="void 0"></script>
+</head>
+<body>
+  <nav class="navbar bg-white border-bottom mb-4">
+    <div class="container">
+      <span class="navbar-brand">Router Guard</span>
+      <div class="d-flex gap-3 align-items-center">
+        <a class="nav-link fw-semibold" href="index.html">Dashboard</a>
+        <a class="nav-link" href="settings.html">Settings</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container pb-5">
+    <section id="setup" hidden></section>
+
+    <div id="app" hidden>
+      <div id="banner" class="alert d-none"></div>
+      <div id="cards" class="row g-3"></div>
+      <p class="text-muted small mt-4">
+        <span id="updated"></span> &middot; refreshes every minute &middot;
+        <a href="#" id="refresh">refresh now</a> &middot;
+        <a href="#" id="resetConnection" hidden>change connection</a>
+      </p>
+    </div>
+  </main>
+
+  <script type="module">
+    import { start, fetchUsageSummary, esc } from "./app.js";
+
+    const cards = document.getElementById("cards");
+    const banner = document.getElementById("banner");
+
+    function showBanner(kind, html) {
+      banner.className = `alert alert-${kind}`;
+      banner.innerHTML = html;
+    }
+
+    async function render() {
+      try {
+        const rows = await fetchUsageSummary();
+        const view = rows.map((r) => {
+          const used = Number(r.on_time_today) || 0;
+          const max = Number(r.max_allowed_time) || 0;
+          return { ...r, used, max, pct: max > 0 ? Math.min(100, Math.round((used / max) * 100)) : 100, over: used >= max };
+        }).sort((a, b) => b.pct - a.pct);
+
+        const over = view.filter((v) => v.over);
+        if (!view.length) showBanner("secondary", "No devices are enabled for monitoring. Add one in <a href='settings.html'>Settings</a>.");
+        else if (over.length) showBanner("danger", `<strong>Limit reached:</strong> ${over.map((v) => esc(v.nick_name)).join(", ")}. Wi-Fi should be switched off.`);
+        else showBanner("success", "Everyone is within their limit.");
+
+        cards.innerHTML = view.map((v) => {
+          const color = v.over ? "bg-danger" : v.pct >= 80 ? "bg-warning" : "bg-success";
+          const left = Math.max(v.max - v.used, 0);
+          return `
+            <div class="col-12 col-md-6 col-lg-4">
+              <div class="card h-100"><div class="card-body">
+                <div class="d-flex justify-content-between align-items-start">
+                  <div>
+                    <h5 class="mb-0">${esc(v.nick_name || "Unnamed")}</h5>
+                    <div class="mac">${esc(v.mac_address)}</div>
+                  </div>
+                  <span class="badge ${v.over ? "text-bg-danger" : "text-bg-success"}">${v.over ? "Limit reached" : "OK"}</span>
+                </div>
+                <div class="progress usage-bar my-3"><div class="progress-bar ${color}" style="width:${v.pct}%"></div></div>
+                <div class="d-flex justify-content-between stat">
+                  <span><strong>${v.used}</strong> of ${v.max} min used</span>
+                  <span class="text-muted">${left} min left</span>
+                </div>
+              </div></div>
+            </div>`;
+        }).join("");
+
+        document.getElementById("updated").textContent = "Updated " + new Date().toLocaleTimeString();
+      } catch (err) {
+        showBanner("warning", "Could not load data: " + esc(err.message || err));
+      }
+    }
+
+    start(() => {
+      render();
+      setInterval(render, 60000);
+      document.getElementById("refresh").addEventListener("click", (e) => { e.preventDefault(); render(); });
+    });
+  </script>
+</body>
+</html>

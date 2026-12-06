@@ -1,0 +1,20 @@
+{
+  "name": "router-guard",
+  "version": "1.1.0",
+  "description": "Home Wi-Fi time-limit monitor (runs in Termux) with a Dashboard and Settings web page. Data lives in Supabase.",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dry-run": "DRY_RUN=1 node src/index.js",
+    "web": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.55.0",
+    "axios": "^1.11.0"
+  }
+}

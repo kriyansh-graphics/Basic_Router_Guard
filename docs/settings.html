@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Router Guard - Settings</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="style.css" rel="stylesheet" />
+  <script src="config.js" onerror="void 0"></script>
+</head>
+<body>
+  <nav class="navbar bg-white border-bottom mb-4">
+    <div class="container">
+      <span class="navbar-brand">Router Guard</span>
+      <div class="d-flex gap-3 align-items-center">
+        <a class="nav-link" href="index.html">Dashboard</a>
+        <a class="nav-link fw-semibold" href="settings.html">Settings</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container pb-5">
+    <section id="setup" hidden></section>
+
+    <div id="app" hidden>
+      <div id="msg" class="alert d-none"></div>
+
+      <form id="macForm" class="card p-3 mb-4">
+        <h5 id="formTitle" class="mb-3">Add a device</h5>
+        <div class="row g-3">
+          <div class="col-md-6">
+            <label class="form-label" for="mac_address">MAC address</label>
+            <input class="form-control" id="mac_address" placeholder="aa:bb:cc:dd:ee:ff" required />
+          </div>
+          <div class="col-md-6">
+            <label class="form-label" for="nick_name">Name</label>
+            <input class="form-control" id="nick_name" placeholder="e.g. Samsung TV" />
+          </div>
+          <div class="col-md-6">
+            <label class="form-label" for="max_allowed_time">Daily limit (minutes)</label>
+            <input type="number" min="1" class="form-control" id="max_allowed_time" value="90" required />
+          </div>
+          <div class="col-md-6 d-flex align-items-end">
+            <div class="form-check">
+              <input type="checkbox" class="form-check-input" id="is_enabled_for_scanning" checked />
+              <label class="form-check-label" for="is_enabled_for_scanning">Monitor this device</label>
+            </div>
+          </div>
+        </div>
+        <details class="mt-3">
+          <summary class="small text-muted">Advanced</summary>
+          <div class="mt-2" style="max-width: 280px">
+            <label class="form-label small" for="scan_frequency_time">Scan frequency (kept for compatibility, not used by the monitor yet)</label>
+            <input type="number" min="1" class="form-control form-control-sm" id="scan_frequency_time" value="1" />
+          </div>
+        </details>
+        <div class="mt-3 d-flex gap-2">
+          <button class="btn btn-primary" id="saveBtn">Save</button>
+          <button type="button" class="btn btn-outline-secondary" id="cancelBtn" hidden>Cancel</button>
+        </div>
+      </form>
+
+      <h5 class="mb-3">Devices</h5>
+      <div class="card"><div class="table-responsive">
+        <table class="table align-middle mb-0">
+          <thead><tr><th>Name</th><th>Limit</th><th>Monitor</th><th class="text-end">Actions</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div></div>
+      <p class="mt-4 small"><a href="#" id="resetConnection" hidden>change connection</a></p>
+    </div>
+  </main>
+
+  <script type="module">
+    import { start, fetchAllSettings, upsertSetting, setEnabled, deleteSetting, esc, normMac, isValidMac } from "./app.js";
+
+    const $ = (id) => document.getElementById(id);
+    const form = $("macForm");
+    let devices = [];
+    let editing = null; // MAC currently being edited
+
+    function notify(kind, text) {
+      const el = $("msg");
+      el.className = `alert alert-${kind}`;
+      el.textContent = text;
+      if (kind === "success") setTimeout(() => el.classList.add("d-none"), 3000);
+    }
+
+    function resetForm() {
+      editing = null;
+      form.reset();
+      $("mac_address").readOnly = false;
+      $("max_allowed_time").value = 90;
+      $("scan_frequency_time").value = 1;
+      $("formTitle").textContent = "Add a device";
+      $("cancelBtn").hidden = true;
+    }
+
+    async function load() {
+      try {
+        devices = await fetchAllSettings();
+        $("rows").innerHTML = devices.map((d) => `
+          <tr>
+            <td><div class="fw-semibold">${esc(d.nick_name || "Unnamed")}</div><div class="mac">${esc(d.mac_address)}</div></td>
+            <td class="stat">${esc(d.max_allowed_time)} min</td>
+            <td><div class="form-check form-switch">
+              <input class="form-check-input toggle" type="checkbox" data-mac="${esc(d.mac_address)}" ${d.is_enabled_for_scanning === 1 ? "checked" : ""}>
+            </div></td>
+            <td class="text-end">
+              <button class="btn btn-sm btn-outline-primary edit" data-mac="${esc(d.mac_address)}">Edit</button>
+              <button class="btn btn-sm btn-outline-danger del" data-mac="${esc(d.mac_address)}">Delete</button>
+            </td>
+          </tr>`).join("") || `<tr><td colspan="4" class="text-muted text-center py-4">No devices yet. Add one above.</td></tr>`;
+      } catch (err) {
+        notify("warning", "Could not load devices: " + (err.message || err));
+      }
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const mac = normMac($("mac_address").value);
+      if (!isValidMac(mac)) return notify("warning", "MAC address must look like aa:bb:cc:dd:ee:ff");
+      try {
+        await upsertSetting({
+          mac_address: editing || mac,
+          nick_name: $("nick_name").value.trim(),
+          max_allowed_time: Number($("max_allowed_time").value),
+          scan_frequency_time: Number($("scan_frequency_time").value) || 1,
+          is_enabled_for_scanning: $("is_enabled_for_scanning").checked ? 1 : -1,
+        });
+        notify("success", "Saved. The monitor picks this up on its next scan.");
+        resetForm();
+        load();
+      } catch (err) {
+        notify("danger", "Save failed: " + (err.message || err));
+      }
+    });
+
+    $("cancelBtn").addEventListener("click", resetForm);
+
+    $("rows").addEventListener("click", async (e) => {
+      const mac = e.target.dataset.mac;
+      if (!mac) return;
+      const d = devices.find((x) => x.mac_address === mac);
+
+      if (e.target.classList.contains("edit") && d) {
+        editing = d.mac_address;
+        $("mac_address").value = d.mac_address;
+        $("mac_address").readOnly = true; // the MAC is the record's key
+        $("nick_name").value = d.nick_name || "";
+        $("max_allowed_time").value = d.max_allowed_time;
+        $("scan_frequency_time").value = d.scan_frequency_time ?? 1;
+        $("is_enabled_for_scanning").checked = d.is_enabled_for_scanning === 1;
+        $("formTitle").textContent = "Edit device";
+        $("cancelBtn").hidden = false;
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+
+      if (e.target.classList.contains("del") && confirm(`Delete ${d?.nick_name || mac}? Its past activity is kept.`)) {
+        try { await deleteSetting(mac); notify("success", "Deleted."); load(); }
+        catch (err) { notify("danger", "Delete failed: " + (err.message || err)); }
+      }
+    });
+
+    $("rows").addEventListener("change", async (e) => {
+      if (!e.target.classList.contains("toggle")) return;
+      try { await setEnabled(e.target.dataset.mac, e.target.checked); }
+      catch (err) { notify("danger", "Update failed: " + (err.message || err)); load(); }
+    });
+
+    start(load);
+  </script>
+</body>
+</html>
