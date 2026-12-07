@@ -1,6 +1,7 @@
 // Monitor entry point:  node src/index.js
 const config = require("./config");
-const { logger, speak } = require("./util");
+const { logger, speak, notify } = require("./util");
+const { checkNetwork } = require("./network");
 
 const problems = config.validateForMonitor();
 if (problems.length) {
@@ -33,7 +34,8 @@ if (config.dryRun) {
     alert = () => {};
 }
 
-const monitor = createMonitor({ router, db, alert, config, log: logger });
+const network = { check: () => checkNetwork() };
+const monitor = createMonitor({ router, db, alert, config, log: logger, network, notify });
 
 // Safety nets: log and keep running rather than dying silently at night.
 process.on("uncaughtException", (err) => logger.error("Uncaught exception:", err));

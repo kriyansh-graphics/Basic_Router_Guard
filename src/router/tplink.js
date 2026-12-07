@@ -1,7 +1,7 @@
 const axios = require("axios");
-const net = require("net");
 const http = require("http");
 const config = require("../config");
+const { routerReachable } = require("../reach");
 
 // ============================================================
 // TP-LINK ROUTER (TL-WR820N v2, FW 1.12.30) - home router driver
@@ -197,14 +197,9 @@ const AUTH_STATE_TEXT = {
 // ============================================================
 
 async function checkRouter() {
-    return new Promise((resolve) => {
-        const socket = new net.Socket();
-        socket.setTimeout(2000);
-        socket.on("connect", () => { socket.destroy(); resolve(true); });
-        socket.on("timeout", () => { socket.destroy(); resolve(false); });
-        socket.on("error", () => { socket.destroy(); resolve(false); });
-        socket.connect(ROUTER_PORT, ROUTER_IP);
-    });
+    const r = await routerReachable(ROUTER_IP, ROUTER_PORT, { attempts: config.routerCheckTries });
+    if (!r.ok) console.warn(`⚠️ Router did not answer at ${ROUTER_IP}:${ROUTER_PORT} after ${r.attempts} tries (${r.reason})`);
+    return r.ok;
 }
 
 async function authenticate() {
@@ -273,7 +268,7 @@ async function logout() {
 async function withSessionRetry(actionBlock) {
     const isOnline = await checkRouter();
     if (!isOnline) {
-        console.error("❌ Router is offline");
+        console.error("❌ Router not reachable");
         return null;
     }
 

@@ -33,7 +33,7 @@ npm run dry-run                  # reads router + database, changes NOTHING
 
 Dry-run prints what it sees and what it *would* do (for example "would switch the Wi-Fi OFF"). To see that line, temporarily set a device's limit below its usage today. Stop with Ctrl+C.
 
-Real test (small and safe): set `CONTROLLED_SSID` to **guest**, give one test device a 2-minute limit, run `npm start`, and watch the guest Wi-Fi switch off. If your computer is on the Wi-Fi being switched off, it loses connection too, so use the guest network for tests.
+Real test (small and safe): in `setup-router` choose the **guest** Wi-Fi (or a network you can spare), give one test device a 2-minute limit, run `npm start`, and watch the guest Wi-Fi switch off. If your computer is on the Wi-Fi being switched off, it loses connection too, so use the guest network for tests.
 
 To preview the pages locally: `npm run web`, then open http://localhost:8080.
 
@@ -44,7 +44,7 @@ To preview the pages locally: `npm run web`, then open http://localhost:8080.
 
 ## 3. Host the pages on Vercel
 
-1. Put the project on GitHub (section 6).
+1. Put the project on GitHub (section 7).
 2. vercel.com -> **Add New -> Project** -> import the repository. Leave the build settings alone (`vercel.json` already points to the `docs` folder). Deploy.
 3. In the project: **Settings -> Environment Variables**, add three values, then **Redeploy**:
 
@@ -77,7 +77,7 @@ bash install.sh
 `install.sh` installs what is needed and then asks only for what is missing:
 
 - **Database:** your Vercel address and PIN (it fetches the Supabase details itself), or the Supabase URL and key by hand.
-- **Router:** type, IP, admin password (hidden) and which Wi-Fi to control. It tests the login **once**; if that fails nothing is saved.
+- **Router:** you pick the router type and the Wi-Fi to control from numbered lists (nothing to type wrongly); the phone's current Wi-Fi router address is shown as a hint (you may control a different, second router); user name only for routers that have one; the password is hidden. It checks the phone is on Wi-Fi, then tests the login **once**. If anything fails, nothing is saved.
 
 Then:
 
@@ -104,12 +104,22 @@ The whole project is only ~100 KB, so the full clone is fine; updating later is 
 
 If the monitor is running when you change settings, it restarts by itself. After a phone reboot it starts automatically (Termux:Boot).
 
-## 5. Alternative ways to open the pages
+## 5. Supported routers
+
+| Router | Wi-Fi networks you can choose to switch off |
+|---|---|
+| TP-Link (TL-WR820N and similar) | Main, Guest |
+| Digi (Realtek-based home router) | Wi-Fi name 1 (VAP0), Wi-Fi name 2 (VAP1) |
+| Huawei (HG-series gateway) | 2.4 GHz, 5 GHz |
+
+The lists live in `src/router/drivers.js`. The Digi and Huawei drivers are the project's earlier working code moved into this structure; they have not been re-tested since the move, so check them with `./router.sh dry-run` first.
+
+## 6. Alternative ways to open the pages
 
 - **From the phone, no Vercel:** `./router.sh start web`, then open `http://<phone-ip>:8080` on your home Wi-Fi (find the IP with `ifconfig`, interface `wlan0`). No PIN needed: the phone supplies the connection.
 - **GitHub Pages:** works too (Settings -> Pages -> branch `main`, folder `/docs`), but there is no PIN endpoint there, so you paste the Supabase URL and key into the page once per browser.
 
-## 6. Put the project on GitHub
+## 7. Put the project on GitHub
 
 You need a free account at github.com. The repository is **public**: it contains no secrets (they live in `.env`, which Git ignores, and in Vercel).
 
@@ -130,14 +140,27 @@ git push -u origin main
 
 GitHub does not accept your account password on `git push`: use **GitHub Desktop**, `gh auth login`, or a Personal Access Token. Later: `git add . && git commit -m "change" && git push` (Vercel redeploys automatically), then `./router.sh update` on the phone.
 
-## 7. Things worth knowing
+## 8. Things worth knowing
 
 - **Day boundary is UTC.** The database view uses `CURRENT_DATE` (UTC), so "today" resets at **05:30 AM IST**. The monitor uses the same UTC day on purpose so both agree.
 - **Who can change settings?** Anyone with the PIN (via Vercel) or with your Supabase URL + key. Keep the PIN long and private.
-- **Which Wi-Fi is switched off?** `main` or `guest`. If the phone running the monitor is on the Wi-Fi that gets switched off, it can't reach the router to switch it back on. Put the phone on the other network.
+- **The phone must be on Wi-Fi.** Every cycle the monitor first checks that the phone has a Wi-Fi connection (not just mobile data). If not, it shows a notification ("This phone is not connected to Wi-Fi. Please connect it to your home Wi-Fi network (router: ...)"), speaks it once, and skips everything else that cycle: no database reads, no router scan. The message clears by itself when Wi-Fi is back. It needs the Termux:API app; without it the check is skipped and the router check below still catches real problems.
+- **Primary and secondary routers.** The monitor only needs to *reach the controlled router's admin page*; it does not matter which router the phone's Wi-Fi belongs to. Enter the controlled router's address in setup. (Quick test: open that address in the phone's browser; you should see its login page.)
+- **"Router not answering".** On Wi-Fi but the router does not respond: the check tries several times (it used to be one 2-second try, which gave false "offline" results on slow routers), stops the cycle early, and after a few cycles in a row shows a notification that clears when the router answers again.
+- **Gaps are not counted.** Time when the monitor cannot see the router (no Wi-Fi, router unreachable) is not added to anyone's usage, and limits cannot be enforced during it, so the Dashboard may show less than the real usage. After a few such cycles in a row, today's open sessions are closed at the minutes already recorded; devices still online afterwards start a fresh session.
+- **Which Wi-Fi is switched off?** If the phone running the monitor is on the Wi-Fi that gets switched off, it can't reach the router to switch it back on. Put the phone on the other network.
+- **Tuning** (in `.env`; defaults shown; a "cycle" is one scan every `SCAN_INTERVAL_MINUTES`):
+
+  | Setting | Default | Meaning |
+  |---|---|---|
+  | `ROUTER_CHECK_TRIES` | 3 | connection attempts for each "is the router answering?" check |
+  | `ROUTER_ALERT_AFTER_CYCLES` | 3 | failed cycles in a row before the "router not answering" notification |
+  | `CLOSE_SESSIONS_AFTER_CYCLES` | 3 | cycles in a row without a scan before open sessions are closed (1 = immediately, but one failed check then splits a session in two) |
+
+  After editing `.env`, run `./router.sh restart`.
 - **Router lockout:** routers lock logins after ~10 wrong passwords. `setup-router` tries once, and the monitor pauses 5 minutes after a wrong-password reply.
 - **Voice alerts** need the Termux:API app. Set `VOICE_ALERTS=off` in `.env` to silence.
-- **Adding another router brand:** write `src/router/<name>.js` (see `tplink.js`) and add one line to `src/router/drivers.js`; it then appears in the `setup-router` menu.
+- **Adding another router:** write `src/router/<name>.js` (see `tplink.js`) and add one entry (label, Wi-Fi list, port) to `src/router/drivers.js`; it then appears in the `setup-router` menu.
 
 ## Folder map
 
@@ -145,7 +168,9 @@ GitHub does not accept your account password on `git push`: use **GitHub Desktop
 src/index.js         monitor entry point (also dry-run)
 src/monitor.js       the logic: sessions, limits, Wi-Fi on/off
 src/cli.js           connect / setup-router / show-router / reset-router
-src/router/          drivers.js (list), tplink.js (driver)
+src/router/          drivers.js (menu data), tplink.js, digi.js, huawei.js
+src/network.js       is this phone on the home network?
+src/reach.js         patient "is the router answering?" check
 src/db.js            Supabase calls
 src/server.js        optional web server on the phone
 docs/                Dashboard + Settings pages (named docs/ so GitHub Pages can also use it)
@@ -155,4 +180,3 @@ sql/schema.sql       database setup
 router.sh, install.sh
 test/                automated tests (npm test)
 ```
-# Basic_Router_Guard

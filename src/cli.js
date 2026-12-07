@@ -10,10 +10,11 @@ const { Writable } = require("stream");
 const config = require("./config");
 const drivers = require("./router/drivers");
 const { setEnv, removeEnv } = require("./envfile");
+const { checkNetwork, detectGateway } = require("./network");
 
 const ENV_FILE = path.join(config.root, ".env");
 const ENV_EXAMPLE = path.join(config.root, ".env.example");
-const ROUTER_KEYS = ["ROUTER_TYPE", "ROUTER_IP", "ROUTER_PASSWORD", "CONTROLLED_SSID"];
+const ROUTER_KEYS = ["ROUTER_TYPE", "ROUTER_IP", "ROUTER_USERNAME", "ROUTER_PASSWORD", "CONTROLLED_SSID"];
 
 // ---------- prompts (typed text can be hidden for passwords) ----------
 
@@ -122,52 +123,79 @@ async function connect(args) {
 
 const routerIsSet = () => !!(config.router.ip && config.router.password);
 
+/** Numbered menu: the user can only pick what the code supports. Returns the chosen index, or -1. */
+async function pick(title, labels, defIndex = 0) {
+    console.log(`\n${title}`);
+    labels.forEach((l, i) => console.log(`  ${i + 1}) ${l}`));
+    for (let tries = 0; tries < 3; tries++) {
+        const n = Number(await ask("Enter a number", { def: String(defIndex + 1) }));
+        if (Number.isInteger(n) && n >= 1 && n <= labels.length) return n - 1;
+        console.log(`Please type a number from 1 to ${labels.length}.`);
+    }
+    return -1;
+}
+
+const isIp = (v) => /^(\d{1,3}\.){3}\d{1,3}$/.test(v) && v.split(".").every((n) => Number(n) <= 255);
+
 async function setupRouter(args) {
     if (args.includes("--if-missing") && routerIsSet()) return 0;
 
-    console.log("\nRouter setup\n");
+    console.log("\nRouter setup");
 
-    // 1. type
+    // 1. router type (from the supported list)
     const types = Object.keys(drivers);
-    let type = types[0];
-    if (types.length === 1) {
-        console.log(`Router type: ${drivers[type].label} (the only type supported right now)`);
-    } else {
-        types.forEach((t, i) => console.log(`  ${i + 1}) ${drivers[t].label}`));
-        const pick = Number(await ask("Choose router type (number)", { def: "1" }));
-        type = types[pick - 1];
-        if (!type) { console.log("Invalid choice. Nothing saved."); return 1; }
-    }
+    const currentType = Math.max(0, types.indexOf(config.router.type));
+    const ti = await pick("Which router do you have?", types.map((t) => drivers[t].label), currentType);
+    if (ti < 0) { console.log("No valid choice. Nothing saved."); return 1; }
+    const type = types[ti];
+    const info = drivers[type];
 
-    // 2. ip, password, wifi
-    const ip = await ask("Router IP address (the one you open in a browser)", { def: config.router.ip });
-    if (!/^[\w.-]+$/.test(ip) || !ip) { console.log("That does not look like an IP address. Nothing saved."); return 1; }
-    const password = await ask("Router admin password (hidden)", { hidden: true });
+    // 2. router IP (suggested from this phone's Wi-Fi when possible)
+    const gateway = await detectGateway();
+    if (gateway) console.log(`\nFor information: the Wi-Fi this phone is on uses a router at ${gateway}. Enter the address of the router you want to control (it can be a different one).`);
+    const ip = await ask("\nRouter IP address (the one you open in a browser)", { def: config.router.ip });
+    if (!isIp(ip)) { console.log("That is not a valid IP address (example: 192.168.1.1). Nothing saved."); return 1; }
+
+    // 3. login
+    let username = "";
+    if (info.needsUsername) username = await ask("Router user name", { def: config.router.username || "admin" });
+    const password = await ask("Router password (hidden)", { hidden: true });
     if (!password) { console.log("Password is empty. Nothing saved."); return 1; }
-    const ssidAnswer = (await ask("Which Wi-Fi should be switched off at the limit - main or guest", {
-        def: config.wifiType === 2 ? "guest" : "main",
-    })).toLowerCase();
-    if (!["main", "guest"].includes(ssidAnswer)) { console.log("Please answer main or guest. Nothing saved."); return 1; }
 
-    // 3. test the login ONCE (repeated wrong passwords lock the router)
+    // 4. which Wi-Fi to switch off (from this router's list)
+    const currentSsid = Math.max(0, info.ssids.findIndex((x) => x.id === config.wifiType));
+    const si = await pick("Which Wi-Fi should be switched off when a limit is reached?", info.ssids.map((x) => x.label), currentSsid);
+    if (si < 0) { console.log("No valid choice. Nothing saved."); return 1; }
+    const ssid = info.ssids[si];
+
+    // 5. check this phone is on the home network, then test the login ONCE
     if (!args.includes("--skip-test")) {
+        const net = await checkNetwork();
+        if (net.status === "no-wifi") {
+            console.log("\nThis phone is not connected to Wi-Fi (mobile data only?).");
+            console.log("Connect it to your home Wi-Fi first, then run the command again. Nothing saved.");
+            return 1;
+        }
+
         console.log("\nTesting the login (one attempt)...");
         config.router.type = type;
         config.router.ip = ip;
+        config.router.username = username || "admin";
         config.router.password = password;
+        config.router.port = process.env.ROUTER_PORT ? Number(process.env.ROUTER_PORT) : info.defaultPort;
         const driver = require("./router"); // loaded only now, so it sees the values above
-        if (typeof driver.testLogin === "function") {
-            const result = await driver.testLogin();
-            if (!result.ok) {
-                console.log(`\nFailed: ${result.reason}\nNothing was saved. Run the command again to retry.`);
-                return 1;
-            }
-            console.log("Login OK.");
+        const result = await driver.testLogin();
+        if (!result.ok) {
+            console.log(`\nFailed: ${result.reason}\nNothing was saved. Run the command again to retry.`);
+            return 1;
         }
+        console.log("Login OK.");
     }
 
-    setEnv(ENV_FILE, { ROUTER_TYPE: type, ROUTER_IP: ip, ROUTER_PASSWORD: password, CONTROLLED_SSID: ssidAnswer }, ENV_EXAMPLE);
-    console.log("Router settings saved.");
+    const pairs = { ROUTER_TYPE: type, ROUTER_IP: ip, ROUTER_PASSWORD: password, CONTROLLED_SSID: String(ssid.id) };
+    if (info.needsUsername) pairs.ROUTER_USERNAME = username;
+    setEnv(ENV_FILE, pairs, ENV_EXAMPLE);
+    console.log(`Saved: ${info.label}, ${ip}, switching off "${ssid.label}".`);
     return 0;
 }
 
@@ -176,16 +204,18 @@ function showRouter() {
         console.log("No router saved yet. Run: ./router.sh setup-router");
         return 0;
     }
-    const label = drivers[config.router.type] ? drivers[config.router.type].label : config.router.type;
-    console.log(`Type      : ${label}`);
+    const info = drivers[config.router.type];
+    const ssid = info && info.ssids.find((x) => x.id === config.wifiType);
+    console.log(`Router    : ${info ? info.label : config.router.type}`);
     console.log(`IP        : ${config.router.ip}`);
+    if (info && info.needsUsername) console.log(`User name : ${config.router.username}`);
     console.log("Password  : ******** (saved)");
-    console.log(`Wi-Fi     : ${config.wifiType === 2 ? "guest" : "main"} network is switched off at the limit`);
+    console.log(`Wi-Fi off : ${ssid ? ssid.label : config.wifiType} (switched off at the limit)`);
     return 0;
 }
 
 async function resetRouter(args) {
-    if (!(await yes("Erase the saved router settings (type, IP, password, Wi-Fi choice)?"))) {
+    if (!(await yes("Erase the saved router settings (type, IP, login, Wi-Fi choice)?"))) {
         console.log("Cancelled.");
         return 0;
     }

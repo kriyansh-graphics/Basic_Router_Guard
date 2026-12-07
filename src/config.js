@@ -2,6 +2,8 @@
 const fs = require("fs");
 const path = require("path");
 
+const drivers = require("./router/drivers");
+
 const ROOT = path.join(__dirname, "..");
 
 function loadEnvFile(file) {
@@ -27,7 +29,13 @@ const num = (name, fallback) => {
     return Number.isFinite(n) && n > 0 ? n : fallback;
 };
 
-const ssid = env("CONTROLLED_SSID", "main").toLowerCase();
+const routerType = env("ROUTER_TYPE", "tplink").toLowerCase();
+const driverInfo = drivers[routerType];
+
+// CONTROLLED_SSID holds the Wi-Fi id chosen in setup (e.g. 1, 2 or 5). The older words main/guest still work.
+const ssidRaw = env("CONTROLLED_SSID").toLowerCase();
+const legacy = { main: 1, guest: 2 };
+const wifiType = Number(ssidRaw) || legacy[ssidRaw] || (driverInfo ? driverInfo.ssids[0].id : 1);
 
 const config = {
     root: ROOT,
@@ -36,14 +44,20 @@ const config = {
         key: env("SUPABASE_KEY"),
     },
     router: {
-        type: env("ROUTER_TYPE", "tplink").toLowerCase(),
+        type: routerType,
         ip: env("ROUTER_IP"),
-        port: num("ROUTER_PORT", 80),
+        port: num("ROUTER_PORT", driverInfo ? driverInfo.defaultPort : 80),
+        username: env("ROUTER_USERNAME", "admin"),
         password: env("ROUTER_PASSWORD"),
     },
-    // Which Wi-Fi network gets switched off when a limit is reached: 1 = main, 2 = guest
-    wifiType: ssid === "guest" ? 2 : 1,
+    routerLabel: driverInfo ? driverInfo.label : routerType,
+    // Which Wi-Fi network gets switched off when a limit is reached (id from drivers.js)
+    wifiType,
     scanIntervalMinutes: num("SCAN_INTERVAL_MINUTES", 2),
+    // The three tunable "3"s (see .env.example):
+    routerCheckTries: num("ROUTER_CHECK_TRIES", 3),                    // connection attempts per router check
+    routerAlertAfterCycles: num("ROUTER_ALERT_AFTER_CYCLES", 3),       // failed cycles before the "router not answering" notice
+    closeSessionsAfterCycles: num("CLOSE_SESSIONS_AFTER_CYCLES", 3),   // blind cycles before open sessions are closed
     webPort: num("WEB_PORT", 8080),
     voiceAlerts: env("VOICE_ALERTS", "on").toLowerCase() !== "off",
     debug: env("DEBUG", "0") === "1",

@@ -92,3 +92,105 @@ test("stops watching a device that was disabled in Settings", async () => {
     assert.strictEqual(monitor._devices.size, 0);
     assert.ok(calls.duration.some((c) => c[2] instanceof Date), "open session was closed");
 });
+
+// ---------- phone has no Wi-Fi / router not answering ----------
+function blindSetup(config = {}) {
+    const notes = [];
+    const calls = { scans: 0, dbReads: 0, closeAll: 0, activity: 0, duration: 0 };
+    const world = { net: "ok", routerUp: true, online: ["a0:d0:5b:92:83:31"], time: new Date("2026-01-10T10:00:00Z") };
+
+    const monitor = createMonitor({
+        config: { ...cfg, router: { ip: "192.168.1.1" }, routerLabel: "TP-Link", ...config },
+        log: quiet, alert: () => {}, now: () => world.time,
+        notify: (t) => notes.push(t),
+        network: { check: async () => ({ status: world.net }) },
+        router: {
+            getConnectedDevices: async () => {
+                calls.scans++;
+                return world.routerUp ? world.online.map((m) => ({ MACAddress: m })) : null;
+            },
+            getWifiOnOffStatus: async () => [{ frequency: 1, isEnabled: true }],
+            disableWifi: async () => true,
+        },
+        db: {
+            fetchMacUsageSummary: async () => { calls.dbReads++; return [tv(0)]; },
+            logActivity: async () => { calls.activity++; return true; },
+            logDuration: async () => { calls.duration++; return true; },
+            closeAllOpenSessionsWithDuration: async () => { calls.closeAll++; return true; },
+        },
+    });
+    return { monitor, world, notes, calls };
+}
+
+const tick = (world, minutes) => { world.time = new Date(world.time.getTime() + minutes * 60000); };
+
+test("no Wi-Fi: tells the user once, and skips the database and the router completely", async () => {
+    const { monitor, world, notes, calls } = blindSetup();
+    world.net = "no-wifi";
+    await monitor.runCycle();
+    await monitor.runCycle();
+    assert.strictEqual(calls.scans, 0);
+    assert.strictEqual(calls.dbReads, 0);
+    assert.strictEqual(notes.length, 1, "one message, not one per cycle");
+    assert.match(notes[0], /not connected to Wi-Fi/);
+    assert.match(notes[0], /192\.168\.1\.1/);
+});
+
+test("message clears and monitoring resumes when Wi-Fi is back", async () => {
+    const { monitor, world, notes, calls } = blindSetup();
+    world.net = "no-wifi";
+    await monitor.runCycle();
+    world.net = "ok";
+    await monitor.runCycle();
+    assert.strictEqual(notes.at(-1), null);
+    assert.strictEqual(calls.scans, 1);
+});
+
+test("'unknown' network state does not block the monitor", async () => {
+    const { monitor, world, calls } = blindSetup();
+    world.net = "unknown";
+    await monitor.runCycle();
+    assert.strictEqual(calls.scans, 1);
+});
+
+test("router not answering: stops after the scan and sends the notice after N cycles (configurable)", async () => {
+    const { monitor, world, notes } = blindSetup({ routerAlertAfterCycles: 2 });
+    world.routerUp = false;
+    await monitor.runCycle();
+    assert.strictEqual(notes.length, 0, "not yet");
+    await monitor.runCycle();
+    assert.strictEqual(notes.length, 1);
+    assert.match(notes[0], /not answering/);
+    world.routerUp = true;
+    await monitor.runCycle();
+    assert.strictEqual(notes.at(-1), null, "cleared when the router answers again");
+});
+
+test("open sessions are closed after N blind cycles (configurable) and restart fresh afterwards", async () => {
+    const { monitor, world, calls } = blindSetup({ closeSessionsAfterCycles: 2 });
+    await monitor.runCycle();                         // device connects, session opens
+    assert.strictEqual(calls.activity, 1);
+    const startCloses = calls.closeAll;
+
+    world.net = "no-wifi";
+    tick(world, 2); await monitor.runCycle();         // blind cycle 1
+    assert.strictEqual(calls.closeAll, startCloses, "one blip does not close anything");
+    tick(world, 2); await monitor.runCycle();         // blind cycle 2 -> close
+    assert.strictEqual(calls.closeAll, startCloses + 1);
+
+    world.net = "ok";
+    tick(world, 30); await monitor.runCycle();        // back: device still online -> NEW session, gap not added
+    assert.strictEqual(calls.activity, 2);
+    assert.strictEqual(monitor._devices.get("a0:d0:5b:92:83:31").sessionStart.getTime(), world.time.getTime());
+});
+
+test("a short blip keeps the session going", async () => {
+    const { monitor, world, calls } = blindSetup({ closeSessionsAfterCycles: 3 });
+    await monitor.runCycle();
+    world.routerUp = false;
+    tick(world, 2); await monitor.runCycle();
+    world.routerUp = true;
+    tick(world, 2); await monitor.runCycle();
+    assert.strictEqual(calls.activity, 1, "still the same session");
+    assert.strictEqual(calls.closeAll, 0);
+});

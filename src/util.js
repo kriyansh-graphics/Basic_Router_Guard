@@ -20,6 +20,17 @@ function speak(message) {
     }
 }
 
+/** Show (or clear, when text is null) a status-bar notification via Termux:API. Never throws. */
+function notify(text, title = "Router Guard") {
+    if (!isTermux()) return;
+    try {
+        if (text) execFile("termux-notification", ["--id", "router-guard-net", "--title", title, "--content", text], () => {});
+        else execFile("termux-notification-remove", ["router-guard-net"], () => {});
+    } catch (err) {
+        console.error("Notification failed:", err.message || err);
+    }
+}
+
 const stamp = () => new Date().toLocaleString("en-GB", { hour12: false });
 const logger = {
     info: (...a) => console.log(`[${stamp()}]`, ...a),
@@ -27,4 +38,4 @@ const logger = {
     error: (...a) => console.error(`[${stamp()}] ERROR`, ...a),
 };
 
-module.exports = { sleep, isTermux, dayKey, speak, logger };
+module.exports = { sleep, isTermux, dayKey, speak, notify, logger };
