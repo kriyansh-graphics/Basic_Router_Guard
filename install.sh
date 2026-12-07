@@ -21,6 +21,7 @@ npm install --omit=dev --no-audit --no-fund
 chmod +x router.sh
 
 # Questions are asked only for what is still missing, so this is safe to run again.
+node src/cli.js sync-env
 node src/cli.js connect --if-missing
 node src/cli.js setup-router --if-missing
 

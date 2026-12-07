@@ -37,4 +37,36 @@ function removeEnv(file, keys) {
     write(file, lines);
 }
 
-module.exports = { setEnv, removeEnv };
+/**
+ * Adds settings that exist in .env.example but are missing from .env (new versions of the program
+ * bring new settings). Existing values are never changed, and settings whose example value is
+ * empty (passwords, IPs...) are not added. Returns the names of the added settings.
+ */
+function syncMissing(file, examplePath) {
+    if (!fs.existsSync(file) || !fs.existsSync(examplePath)) return [];
+
+    const have = new Set(fs.readFileSync(file, "utf8").split(/\r?\n/).map(lineKey).filter(Boolean));
+    const add = [];
+    const added = [];
+    let comments = [];
+
+    for (const raw of fs.readFileSync(examplePath, "utf8").split(/\r?\n/)) {
+        const line = raw.trim();
+        if (line.startsWith("#")) { comments.push(raw); continue; }
+        const key = lineKey(line);
+        const value = key ? line.slice(line.indexOf("=") + 1).trim() : "";
+        if (key && value && !have.has(key)) {
+            add.push("", ...comments, line);
+            added.push(key);
+        }
+        comments = [];
+    }
+
+    if (added.length) {
+        const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
+        write(file, lines.concat(add));
+    }
+    return added;
+}
+
+module.exports = { setEnv, removeEnv, syncMissing };

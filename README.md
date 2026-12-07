@@ -158,6 +158,8 @@ GitHub does not accept your account password on `git push`: use **GitHub Desktop
   | `CLOSE_SESSIONS_AFTER_CYCLES` | 3 | cycles in a row without a scan before open sessions are closed (1 = immediately, but one failed check then splits a session in two) |
 
   After editing `.env`, run `./router.sh restart`.
+
+  You never have to add new settings yourself: each time the monitor starts (and on `./router.sh update`), any setting that a newer version added to `.env.example` is appended to your `.env` with its default. Your existing values are never changed.
 - **Router lockout:** routers lock logins after ~10 wrong passwords. `setup-router` tries once, and the monitor pauses 5 minutes after a wrong-password reply.
 - **Voice alerts** need the Termux:API app. Set `VOICE_ALERTS=off` in `.env` to silence.
 - **Adding another router:** write `src/router/<name>.js` (see `tplink.js`) and add one entry (label, Wi-Fi list, port) to `src/router/drivers.js`; it then appears in the `setup-router` menu.

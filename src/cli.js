@@ -9,7 +9,7 @@ const readline = require("readline");
 const { Writable } = require("stream");
 const config = require("./config");
 const drivers = require("./router/drivers");
-const { setEnv, removeEnv } = require("./envfile");
+const { setEnv, removeEnv, syncMissing } = require("./envfile");
 const { checkNetwork, detectGateway } = require("./network");
 
 const ENV_FILE = path.join(config.root, ".env");
@@ -227,6 +227,14 @@ async function resetRouter(args) {
     return setupRouter(args.filter((a) => a !== "--if-missing"));
 }
 
+// ---------- keep .env up to date ----------
+
+function syncEnv() {
+    const added = syncMissing(ENV_FILE, ENV_EXAMPLE);
+    if (added.length) console.log(`Added new settings to .env (defaults): ${added.join(", ")}`);
+    return 0;
+}
+
 // ---------- main ----------
 
 const COMMANDS = {
@@ -234,6 +242,7 @@ const COMMANDS = {
     "setup-router": setupRouter,
     "show-router": showRouter,
     "reset-router": resetRouter,
+    "sync-env": syncEnv,
 };
 
 async function main() {
@@ -243,7 +252,7 @@ async function main() {
         console.log("Commands: " + Object.keys(COMMANDS).join(", "));
         return 1;
     }
-    openPrompt();
+    if (name !== "sync-env") openPrompt(); // sync-env asks nothing, so it also works at boot
     try {
         return await command(args);
     } finally {

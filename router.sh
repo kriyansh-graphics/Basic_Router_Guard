@@ -37,9 +37,13 @@ setup_cmd() {
 
 need_env() { [ -f .env ] || { echo "Not set up yet - run: bash install.sh"; exit 1; }; }
 
+# add settings that newer versions introduced (existing values are never changed)
+sync_env() { [ -f .env ] && node src/cli.js sync-env; }
+
 case "$1" in
   start)
     need_env
+    sync_env
     command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock   # keep the CPU awake
     if [ -n "$2" ]; then start_one "$2"; else start_one monitor; fi ;;   # the web pages are optional: ./router.sh start web
   stop)
@@ -59,7 +63,7 @@ case "$1" in
   connect|setup-router|show-router|reset-router)
     setup_cmd "$@" ;;
   update)
-    git pull --ff-only && npm install --omit=dev --no-audit --no-fund && "$0" restart ;;
+    git pull --ff-only && npm install --omit=dev --no-audit --no-fund && sync_env && "$0" restart ;;
   *)
     cat <<HELP
 Usage: ./router.sh <command>

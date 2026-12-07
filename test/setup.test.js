@@ -71,3 +71,33 @@ test("api/config refuses to run when Vercel variables are missing", async () => 
         server.close();
     }
 });
+
+// ---- .env stays up to date when new versions add settings ----
+const { syncMissing } = require("../src/envfile");
+
+test("syncMissing adds only missing settings, with their comments, and keeps existing values", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rg-"));
+    const example = path.join(dir, ".env.example");
+    const env = path.join(dir, ".env");
+    fs.writeFileSync(example, [
+        "# header", "SUPABASE_URL=", "ROUTER_IP=",
+        "# how often", "SCAN_INTERVAL_MINUTES=2",
+        "# new tuning value", "ROUTER_CHECK_TRIES=3", "",
+    ].join("\n"));
+    fs.writeFileSync(env, 'SUPABASE_URL="https://x"\nROUTER_IP="10.0.0.1"\nSCAN_INTERVAL_MINUTES=5\n');
+
+    assert.deepStrictEqual(syncMissing(env, example), ["ROUTER_CHECK_TRIES"]);
+    const text = fs.readFileSync(env, "utf8");
+    assert.match(text, /SCAN_INTERVAL_MINUTES=5/, "existing value untouched");
+    assert.match(text, /# new tuning value\nROUTER_CHECK_TRIES=3/);
+    assert.doesNotMatch(text, /how often/, "comments of existing settings are not repeated");
+
+    assert.deepStrictEqual(syncMissing(env, example), [], "second run changes nothing");
+});
+
+test("syncMissing does nothing when there is no .env yet", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rg-"));
+    fs.writeFileSync(path.join(dir, ".env.example"), "A=1\n");
+    assert.deepStrictEqual(syncMissing(path.join(dir, ".env"), path.join(dir, ".env.example")), []);
+    assert.strictEqual(fs.existsSync(path.join(dir, ".env")), false);
+});
